@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Jasion - Limite</title>
+<style>
+  :root{color-scheme:dark;}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  body{margin:0;font-family:-apple-system,system-ui,sans-serif;background:#0d0f14;color:#e8eaed;
+       padding:env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 16px);}
+  h1{font-size:20px;margin:18px 4px 2px;}
+  .sub{color:#8b93a1;font-size:13px;margin:0 4px 14px;}
+  .cur{background:#161a22;border:1px solid #232a36;border-radius:16px;padding:18px;text-align:center;margin-bottom:16px;}
+  .cur .big{font-size:52px;font-weight:700;line-height:1;}
+  .cur .unit{color:#8b93a1;font-size:14px;margin-top:4px;}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;}
+  button{font-size:17px;font-weight:600;border:none;border-radius:14px;padding:16px;color:#fff;background:#273142;
+         transition:transform .05s;}
+  button:active{transform:scale(.97);}
+  button:disabled{opacity:.4;}
+  .b25{background:#1f6f43;} .b48{background:#2b6cb0;} .b55{background:#9a6b00;} .b100{background:#9b2c2c;}
+  .wide{grid-column:1/3;}
+  .conn{background:#3b4a63;}
+  .read{background:#273142;}
+  .row{display:flex;gap:10px;margin-bottom:12px;}
+  input{flex:1;font-size:17px;padding:14px;border-radius:14px;border:1px solid #2b3444;background:#0f1319;color:#fff;}
+  #log{background:#0a0c10;border:1px solid #1c2230;border-radius:12px;padding:10px;font:12px ui-monospace,monospace;
+       color:#9aa4b2;height:120px;overflow:auto;white-space:pre-wrap;}
+  .warn{color:#e0a44a;font-size:12px;margin:10px 4px;line-height:1.4;}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#c0392b;margin-right:6px;vertical-align:middle;}
+  .dot.on{background:#27ae60;}
+</style>
+</head>
+<body>
+  <h1>🛵 Jasion — Limite de velocidade</h1>
+  <p class="sub"><span id="dot" class="dot"></span><span id="state">desconectado</span></p>
+
+  <div class="cur">
+    <div class="big"><span id="cur">--</span></div>
+    <div class="unit">km/h (limite atual)</div>
+  </div>
+
+  <div class="row">
+    <input id="key" type="text" placeholder="chave (16 caracteres)" autocapitalize="off" autocorrect="off" spellcheck="false">
+  </div>
+  <button id="connect" class="conn wide" style="margin-bottom:12px">Conectar na bike</button>
+
+  <div class="grid">
+    <button class="b25"  data-set="25" disabled>25 · legal</button>
+    <button class="b48"  data-set="48" disabled>48</button>
+    <button class="b55"  data-set="55" disabled>55</button>
+    <button class="b100" data-set="100" disabled>100 · livre</button>
+  </div>
+  <div class="row">
+    <input id="custom" type="number" min="1" max="100" placeholder="outro valor" disabled>
+    <button id="setcustom" class="read" disabled>Aplicar</button>
+  </div>
+  <button id="readbtn" class="read wide" disabled style="margin-bottom:14px">Ler limite atual</button>
+
+  <div id="log"></div>
+  <p class="warn">⚠️ Acima de 25 km/h deixa de ser bicicleta (vira ciclomotor: seguro/placa conforme o país). Sem o corte, a bike dá o máximo físico — cuidado com freio e descida.</p>
+
+<script>
+/* ---------- AES-128 ECB (bloco único), validado contra a captura ---------- */
+function gmul(a,b){let p=0;for(let i=0;i<8;i++){if(b&1)p^=a;const hi=a&0x80;a=(a<<1)&0xff;if(hi)a^=0x1b;b=(b>>1)&0xff;}return p&0xff;}
+const SBOX=new Uint8Array(256),INV=new Uint8Array(256);
+(function(){const exp=new Uint8Array(256),log=new Uint8Array(256);let a=1;
+ for(let i=0;i<255;i++){exp[i]=a;log[a]=i;a=gmul(a,3);}
+ const minv=b=>b===0?0:exp[(255-log[b])%255];
+ for(let i=0;i<256;i++){const x=minv(i);
+   const s=(x^((x<<1)|(x>>7))^((x<<2)|(x>>6))^((x<<3)|(x>>5))^((x<<4)|(x>>4))^0x63)&0xff;
+   SBOX[i]=s;INV[s]=i;}})();
+function keyExp(k){const rc=[1,2,4,8,16,32,64,128,0x1b,0x36];const w=new Uint8Array(176);w.set(k);
+ for(let i=16,r=0;i<176;i+=4){let t=[w[i-4],w[i-3],w[i-2],w[i-1]];
+   if(i%16===0)t=[SBOX[t[1]]^rc[r++],SBOX[t[2]],SBOX[t[3]],SBOX[t[0]]];
+   for(let j=0;j<4;j++)w[i+j]=w[i-16+j]^t[j];}return w;}
+const aRK=(s,w,o)=>{for(let i=0;i<16;i++)s[i]^=w[o+i];};
+const sub=(s,b)=>{for(let i=0;i<16;i++)s[i]=b[s[i]];};
+function shift(s){const t=s.slice();for(let r=1;r<4;r++)for(let c=0;c<4;c++)s[r+4*c]=t[r+4*((c+r)%4)];}
+function ishift(s){const t=s.slice();for(let r=1;r<4;r++)for(let c=0;c<4;c++)s[r+4*c]=t[r+4*((c-r+4)%4)];}
+function mix(s){for(let c=0;c<4;c++){const i=4*c,a0=s[i],a1=s[i+1],a2=s[i+2],a3=s[i+3];
+ s[i]=gmul(a0,2)^gmul(a1,3)^a2^a3;s[i+1]=a0^gmul(a1,2)^gmul(a2,3)^a3;
+ s[i+2]=a0^a1^gmul(a2,2)^gmul(a3,3);s[i+3]=gmul(a0,3)^a1^a2^gmul(a3,2);}}
+function imix(s){for(let c=0;c<4;c++){const i=4*c,a0=s[i],a1=s[i+1],a2=s[i+2],a3=s[i+3];
+ s[i]=gmul(a0,14)^gmul(a1,11)^gmul(a2,13)^gmul(a3,9);s[i+1]=gmul(a0,9)^gmul(a1,14)^gmul(a2,11)^gmul(a3,13);
+ s[i+2]=gmul(a0,13)^gmul(a1,9)^gmul(a2,14)^gmul(a3,11);s[i+3]=gmul(a0,11)^gmul(a1,13)^gmul(a2,9)^gmul(a3,14);}}
+function enc(bl,k){const w=keyExp(k),s=Uint8Array.from(bl);aRK(s,w,0);
+ for(let r=1;r<10;r++){sub(s,SBOX);shift(s);mix(s);aRK(s,w,16*r);}sub(s,SBOX);shift(s);aRK(s,w,160);return s;}
+function dec(bl,k){const w=keyExp(k),s=Uint8Array.from(bl);aRK(s,w,160);
+ for(let r=9;r>=1;r--){ishift(s);sub(s,INV);aRK(s,w,16*r);imix(s);}ishift(s);sub(s,INV);aRK(s,w,0);return s;}
+
+/* ---------- parâmetros da bike (engenharia reversa) ---------- */
+let KEY=new Uint8Array(16); // definida pela chave digitada (salva no aparelho)
+const keyEl=document.getElementById('key');
+keyEl.value=localStorage.getItem('jasionKey')||'';
+keyEl.addEventListener('input',()=>localStorage.setItem('jasionKey',keyEl.value.trim()));
+function loadKey(){const k=(localStorage.getItem('jasionKey')||keyEl.value||'').trim();
+  if(k.length!==16){throw new Error("digite a chave de 16 caracteres primeiro");}
+  KEY=new TextEncoder().encode(k);}
+const SVC="86531001-43e6-47b7-9cb0-5fc21d4ae340";
+const WRITE="86531002-43e6-47b7-9cb0-5fc21d4ae340";
+const NOTIF="86531003-43e6-47b7-9cb0-5fc21d4ae340";
+const OP=0xE1;
+
+let device,wch,token=new Uint8Array([0,0,0,0]),waiters=[];
+
+function log(m){const el=document.getElementById('log');el.textContent+=m+"\n";el.scrollTop=el.scrollHeight;}
+function setState(t,on){document.getElementById('state').textContent=t;document.getElementById('dot').classList.toggle('on',!!on);}
+function frame(op,pl){const f=new Uint8Array(16);f[0]=0x61;f[1]=0x62;f[2]=op;f[3]=pl.length;
+ for(let i=0;i<pl.length;i++)f[4+i]=pl[i];f.set(token,12);return f;}
+function onNotify(e){const v=new Uint8Array(e.target.value.buffer);
+ let p; if(v.length===18&&v[0]===0x7b&&v[17]===0x7d)p=dec(v.slice(1,17),KEY); else return;
+ for(let i=waiters.length-1;i>=0;i--){if(waiters[i].test(p)){const w=waiters.splice(i,1)[0];clearTimeout(w.to);w.ok(p);}}}
+function waitFor(test,ms=4000){return new Promise((ok,err)=>{const w={test,ok};w.to=setTimeout(()=>{
+  const i=waiters.indexOf(w);if(i>=0)waiters.splice(i,1);err(new Error("timeout"));},ms);waiters.push(w);});}
+async function send(buf){await wch.writeValueWithResponse(enc(buf,KEY));}
+
+async function handshake(){
+  const req=new Uint8Array([0x16,0x5a,0x01,0,0,0,0,0,0,0,0,0,0x44,0x33,0x22,0x11]);
+  const pr=waitFor(p=>p[0]===0x16&&p[1]===0x5a&&p[2]===0x01);
+  await send(req); const r=await pr; token=r.slice(4,8);
+  log("handshake ok, token "+[...token].map(x=>x.toString(16).padStart(2,'0')).join(' '));
+}
+async function getMax(){const pr=waitFor(p=>p[0]===0x61&&p[1]===0x62&&p[2]===OP);
+  await send(frame(OP,[])); const r=await pr; return (r[4]<<8)|r[5];}
+async function setMax(k){const pr=waitFor(p=>p[0]===0x61&&p[1]===0x62&&p[2]===OP);
+  await send(frame(OP,[(k>>8)&0xff,k&0xff])); const r=await pr; return (r[4]<<8)|r[5];}
+
+function enableBtns(on){document.querySelectorAll('[data-set],#setcustom,#readbtn,#custom').forEach(b=>b.disabled=!on);}
+
+async function connect(){
+ try{
+  if(!navigator.bluetooth){log("Este navegador não tem Web Bluetooth. Use o app Bluefy.");return;}
+  loadKey();
+  setState("procurando…");
+  device=await navigator.bluetooth.requestDevice({filters:[{namePrefix:"Jasion"}],optionalServices:[SVC]});
+  device.addEventListener('gattserverdisconnected',()=>{setState("desconectado");enableBtns(false);
+    document.getElementById('cur').textContent="--";});
+  setState("conectando…");
+  const srv=await device.gatt.connect();
+  const s=await srv.getPrimaryService(SVC);
+  wch=await s.getCharacteristic(WRITE);
+  const nch=await s.getCharacteristic(NOTIF);
+  await nch.startNotifications(); nch.addEventListener('characteristicvaluechanged',onNotify);
+  await handshake();
+  const cur=await getMax(); document.getElementById('cur').textContent=cur;
+  setState(device.name+" conectado",true); enableBtns(true);
+  log("limite atual: "+cur+" km/h");
+ }catch(e){log("erro: "+e.message);setState("falhou");}
+}
+
+async function apply(k){
+ try{ if(!(k>=1&&k<=100)){log("valor fora de 1–100");return;}
+  log("aplicando "+k+" km/h…"); const rb=await setMax(k);
+  document.getElementById('cur').textContent=rb;
+  log(rb===k?("ok, gravado "+rb+" km/h"):("bike respondeu "+rb));
+ }catch(e){log("erro: "+e.message);} }
+
+document.getElementById('connect').onclick=connect;
+document.getElementById('readbtn').onclick=async()=>{try{const c=await getMax();
+  document.getElementById('cur').textContent=c;log("limite atual: "+c+" km/h");}catch(e){log("erro: "+e.message);}};
+document.querySelectorAll('[data-set]').forEach(b=>b.onclick=()=>apply(+b.dataset.set));
+document.getElementById('setcustom').onclick=()=>apply(parseInt(document.getElementById('custom').value,10));
+</script>
+</body>
+</html>
