@@ -49,6 +49,12 @@
   .cta{width:100%;border:none;border-radius:16px;padding:17px;font-size:17px;font-weight:700;color:#fff;background:var(--blue);margin-bottom:10px;}
   .cta:active{transform:scale(.98);}
   .cta.ghost{background:var(--card);color:var(--blue);}
+  .lockrow{margin-bottom:12px;}
+  .lk{flex:1;border:none;border-radius:14px;padding:16px 0;font-size:16px;font-weight:700;color:#fff;}
+  .lk:active{transform:scale(.97);} .lk:disabled{opacity:.35;}
+  .lock{background:var(--orange);} .unlock{background:var(--green);}
+  .hero.locked{box-shadow:inset 0 0 0 2px var(--orange);}
+  .hero.locked .lbl{color:var(--orange);}
 
   /* velocimetro GPS */
   .speedo{background:var(--card);border-radius:22px;padding:30px 20px 24px;text-align:center;margin-bottom:18px;}
@@ -81,8 +87,8 @@
 
   <!-- CONTROLE -->
   <div id="p-ctrl" class="page on">
-    <div class="hero">
-      <div class="lbl">Limite</div>
+    <div class="hero" id="hero">
+      <div class="lbl" id="herolbl">Limite</div>
       <div class="val" id="lim">—</div>
       <div class="u">km/h</div>
     </div>
@@ -95,6 +101,10 @@
     <div class="row">
       <input id="cst" type="number" inputmode="numeric" min="1" max="100" placeholder="outro" disabled>
       <button class="go" id="goc" disabled>OK</button>
+    </div>
+    <div class="row lockrow">
+      <button class="lk lock" id="lockb" disabled>🔒 Travar</button>
+      <button class="lk unlock" id="unlockb" disabled>🔓 Destravar</button>
     </div>
     <button id="conn" class="cta">Conectar</button>
     <div class="key">
@@ -180,8 +190,9 @@ async function handshake(){const pr=waitFor(p=>p[0]===0x16&&p[1]===0x5a&&p[2]===
 const getMax=async()=>{const r=await cmd(0xE1);return (r[4]<<8)|r[5];};
 const setMax=async k=>{const r=await cmd(0xE1,[(k>>8)&0xff,k&0xff]);return (r[4]<<8)|r[5];};
 
-function enable(on){connected=on;document.querySelectorAll("[data-set],#cst,#goc").forEach(b=>b.disabled=!on);
+function enable(on){connected=on;document.querySelectorAll("[data-set],#cst,#goc,#lockb,#unlockb").forEach(b=>b.disabled=!on);
   $("refresh").disabled=!on;}
+function reflectLock(v){const locked=v<=1;$("herolbl").textContent=locked?"🔒 Travada":"Limite";$("hero").classList.toggle("locked",locked);}
 
 async function connect(){
   try{
@@ -195,12 +206,20 @@ async function connect(){
     const n=await s.getCharacteristic(NOTIF);await n.startNotifications();n.addEventListener("characteristicvaluechanged",onN);
     await handshake();
     setSt(device.name+" conectado",true);enable(true);
-    const m=await getMax();$("lim").textContent=m;$("i-lim").textContent=m+" km/h";
+    const m=await getMax();$("lim").textContent=m;$("i-lim").textContent=m+" km/h";reflectLock(m);
     refresh();
   }catch(e){setSt("Erro");if(e.name!=="NotFoundError")alert(e.message);}
 }
 async function apply(k){if(!(k>=1&&k<=100))return;
-  try{const rb=await setMax(k);$("lim").textContent=rb;$("i-lim").textContent=rb+" km/h";
+  try{const rb=await setMax(k);$("lim").textContent=rb;$("i-lim").textContent=rb+" km/h";reflectLock(rb);
+    navigator.vibrate&&navigator.vibrate(15);}catch(e){alert(e.message);}}
+async function lock(){
+  try{const cur=await getMax();if(cur>1)localStorage.setItem("jprelock",cur);
+    const rb=await setMax(1);$("lim").textContent=rb;$("i-lim").textContent=rb+" km/h";reflectLock(rb);
+    navigator.vibrate&&navigator.vibrate([10,40,10]);}catch(e){alert(e.message);}}
+async function unlock(){
+  try{const pre=parseInt(localStorage.getItem("jprelock")||"25",10);
+    const rb=await setMax(pre);$("lim").textContent=rb;$("i-lim").textContent=rb+" km/h";reflectLock(rb);
     navigator.vibrate&&navigator.vibrate(15);}catch(e){alert(e.message);}}
 
 async function refresh(){
@@ -239,6 +258,7 @@ $("conn").onclick=connect;
 $("refresh").onclick=refresh;
 $("goc").onclick=()=>apply(parseInt($("cst").value,10));
 document.querySelectorAll("[data-set]").forEach(b=>b.onclick=()=>apply(+b.dataset.set));
+$("lockb").onclick=lock;$("unlockb").onclick=unlock;
 </script>
 </body>
 </html>
